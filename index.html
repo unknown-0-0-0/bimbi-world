@@ -78,19 +78,11 @@ main{min-width:0;display:flex;align-items:stretch}
 </div></main>
 </div>
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-/* STEP: Replace the placeholder values below with your Firebase web app config. */
-const firebaseConfig = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-  databaseURL: "PASTE_DATABASE_URL",
-  projectId: "PASTE_PROJECT_ID",
-  storageBucket: "PASTE_PROJECT_ID.appspot.com",
-  messagingSenderId: "PASTE_MESSAGING_SENDER_ID",
-  appId: "PASTE_APP_ID"
-};
+// Replace these two values with your Supabase Project URL and Publishable key.
+const SUPABASE_URL = "https://dpzxoshopcbktoiooygt.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Xez5IS2d_Isqc5k1L0WLKg_LexXPtoA";
 const options=[
  {text:"Bimbi is Free",emoji:"🌿",end:"🕊️",color:"linear-gradient(135deg,#72b7a2,#4d9385)",dot:"#72b7a2"},
  {text:"Bimbi is playing Free Fire",emoji:"🎮",end:"🔥",color:"linear-gradient(135deg,#f0a36c,#df775b)",dot:"#e58b66"},
@@ -98,7 +90,7 @@ const options=[
  {text:"Bimbi is studying",emoji:"📚",end:"✏️",color:"linear-gradient(135deg,#78a6d6,#557eb7)",dot:"#78a6d6"},
  {text:"Bimbi is Sleeping",emoji:"🌙",end:"💤",color:"linear-gradient(135deg,#8a94b8,#626e96)",dot:"#8a94b8"}
 ];
-let selected=0, angry=Array(options.length).fill(false), database, sharedReady=false;
+let selected=0, angry=Array(options.length).fill(false), supabase, sharedReady=false;
 const list=document.getElementById("statuses"), syncText=document.getElementById("sync");
 options.forEach((o,i)=>{
  const item=document.createElement("div");item.className="status";item.dataset.index=i;
@@ -113,21 +105,31 @@ function update(){
  document.getElementById("displayText").textContent=`${o.emoji} ${o.text} ${o.end}`;
  document.getElementById("displayTag").style.display=angry[selected]?"inline-block":"none";
  document.querySelectorAll(".status").forEach((el,i)=>el.classList.toggle("active",i===selected));
+ options.forEach((_,i)=>list.querySelectorAll("input")[i].checked=angry[i]);
 }
-function publish(){set(ref(database,"bimbiStatus"),{selected,angry});}
-try{
- if(firebaseConfig.apiKey.startsWith("PASTE_")||firebaseConfig.databaseURL.startsWith("PASTE_")){
-   syncText.textContent="Shared sync setup needed — see SETUP.txt"; 
- }else{
-   const app=initializeApp(firebaseConfig);database=getDatabase(app);
-   onValue(ref(database,"bimbiStatus"),snapshot=>{
-     const val=snapshot.val();
-     if(val){selected=Number.isInteger(val.selected)?Math.max(0,Math.min(options.length-1,val.selected)):0;angry=Array.isArray(val.angry)?options.map((_,i)=>!!val.angry[i]):options.map(()=>false);options.forEach((_,i)=>list.querySelectorAll("input")[i].checked=angry[i]);update();}
-     else update();
-     sharedReady=true;syncText.textContent="✦ Shared live mood — anyone can change it";
-   },error=>{syncText.textContent="Sync error: "+error.message;});
- }
-}catch(e){syncText.textContent="Connection error: "+e.message;}
+async function publish(){
+ const {error}=await supabase.from("bimbi_status").update({selected,angry,updated_at:new Date().toISOString()}).eq("id",1);
+ if(error)syncText.textContent="Update error: "+error.message;
+}
+async function applyRemote(row){
+ if(!row)return;
+ selected=Number.isInteger(row.selected)?Math.max(0,Math.min(options.length-1,row.selected)):0;
+ angry=Array.isArray(row.angry)?options.map((_,i)=>!!row.angry[i]):options.map(()=>false);
+ update();
+}
+if(SUPABASE_URL.startsWith("PASTE_")||SUPABASE_KEY.startsWith("PASTE_")){
+ syncText.textContent="Supabase setup needed — see SETUP.txt";
+}else{
+ try{
+  supabase=createClient(SUPABASE_URL,SUPABASE_KEY);
+  const {data,error}=await supabase.from("bimbi_status").select("selected,angry").eq("id",1).single();
+  if(error)throw error;
+  await applyRemote(data);sharedReady=true;
+  supabase.channel("bimbi-live-status").on("postgres_changes",{event:"*",schema:"public",table:"bimbi_status",filter:"id=eq.1"},payload=>{
+   if(payload.new)applyRemote(payload.new);
+  }).subscribe(status=>{if(status==="SUBSCRIBED")syncText.textContent="✦ Shared live mood — anyone can change it";});
+ }catch(e){syncText.textContent="Connection error: "+e.message;}
+}
 document.getElementById("random").addEventListener("click",()=>select(Math.floor(Math.random()*options.length)));
 update();
 </script>
